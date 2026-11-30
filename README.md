@@ -1,0 +1,65 @@
+# isere-doom-worker
+
+The server side of multiplayer Doom, on a microcontroller: the WebSocket message router behind Cloudflare's [WebAssembly Doom](https://blog.cloudflare.com/doom-multiplayer-workers), as an [isère](https://github.com/jeeyo/isere) app. Doom runs in each player's browser; the board relays their network packets.
+
+It is written fresh from the protocol (no code is taken from Cloudflare's router), with the same HTTP API and framing, so doom-wasm talks to it unchanged.
+
+## Endpoints
+
+| | |
+|---|---|
+| `GET /api/newroom` | `{"room": "<id>-<check>"}`: a new room. The check is the first 4 bytes of SHA-256(id + `doom_key`), so rooms can't be guessed. |
+| `GET /api/room/<room>` | `{"room", "gameStarted", "players"}` |
+| `GET /api/room/<room>/started` | marks the game started |
+| `GET /api/ws/<room>` | the WebSocket every player opens: doom-wasm's `-wss ws://<board>:8080/api/ws/<room>` |
+
+Every message is `[to u32 LE][from u32 LE][Doom packet]`. The router strips `to` and sends `[from][packet]` to the socket that first sent as `to`. The host is peer 1: its hello (from 1 to 0) restarts the game and closes everyone else in the room with code 4000. JSON answers carry `Access-Control-Allow-Origin: *`.
+
+Cloudflare keeps each room in a Durable Object. isère runs one warm engine instance, so the rooms live in a module-level `Map` in `app/index.js`. Unlike Cloudflare's router, a player who leaves is removed from the room, and an empty room is forgotten.
+
+## Config (`isere.json` → `env`)
+
+| Key | Default | |
+|---|---|---|
+| `doom_key` | `""` | Secret for room ids. Empty: a random one at boot, so rooms end with a restart. |
+| `max_rooms` | 4 | Rooms with players at once. |
+| `max_peers_per_room` | 8 | Sockets per room. A board's connection limit comes first: isère keeps one connection for plain HTTP, so the FRDM-K64F (4 connections) holds 3 sockets. |
+
+## The game client
+
+The Doom client is not served from the board: it is several megabytes of WebAssembly plus the WAD, more than a board's flash. Serve it from another machine over **plain HTTP**, because browsers refuse `ws://` from an `https://` page and the board has no TLS yet.
+
+## Relay performance
+
+`node tools/bench-relay.mjs --build build`, 20 s per mode, 24-byte packets, isère's Linux build in Docker (colima, Apple-silicon Mac). **paced** is a real game's load: a host and three players at Doom's 35 tics a second, 2 × 3 packets a tic. **flood** bounces packets between one player and the host as fast as the router relays them, 8 in flight. CPU per message is the JS listener's stretch, from `/__metrics`. No packet was lost, duplicated or reordered.
+
+| engine | mode | messages/s relayed | p50 | p99 | CPU per message | min free heap |
+|---|---|---:|---:|---:|---:|---:|
+| quickjs | paced, 4 peers | 210 | 0.40 ms | 1.30 ms | 39.1 µs | 16066 KB |
+| quickjs | flood, window 8 | 211620 | 0.03 ms | 0.09 ms | 3.4 µs | 16066 KB |
+| jerryscript | paced, 4 peers | 210 | 0.49 ms | 1.48 ms | 82.5 µs | 15854 KB |
+| jerryscript | flood, window 8 | 82871 | 0.09 ms | 0.21 ms | 11.7 µs | 15854 KB |
+
+Paced CPU per message is about ten times flood's, most likely because each paced message finds the caches cold after a 28 ms gap. Board figures are still to come.
+
+## Build, run, test
+
+Needs isère with WebSockets (`WebSocketPair`), which isère's `main` doesn't have yet.
+
+```sh
+git submodule update --init isere
+git -C isere submodule update --init 3rdparty/FreeRTOS 3rdparty/quickjs 3rdparty/jerryscript 3rdparty/mbedtls 3rdparty/lwip
+
+cmake -B build -DJS_RUNTIME=jerryscript && cmake --build build -j    # Linux (in Docker on a Mac)
+./build/isere_doom_worker &
+ISERE_URL=http://127.0.0.1:8080 node --test tests/router.test.mjs   # a host and three players at 35 tics/s
+node tools/bench-relay.mjs --url http://127.0.0.1:8080               # latency, ceiling, CPU per message
+
+cmake -B build-k64f -DISERE_BOARD=frdm-k64f -DJS_RUNTIME=jerryscript && cmake --build build-k64f -j
+```
+
+To build against another isère checkout, add `-DISERE_PATH=<path>`. `AGENTS.md` has the rest of what developing an isère app takes.
+
+## Licence
+
+Apache-2.0 (`LICENSE`).

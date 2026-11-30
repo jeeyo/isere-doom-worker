@@ -1,0 +1,10 @@
+{
+  "name": "isere-doom-worker",
+  "description": "Relays multiplayer Doom packets between browsers over WebSockets",
+  "version": "0.1.0",
+  "env": {
+    "doom_key": "",
+    "max_rooms": 4,
+    "max_peers_per_room": 8
+  }
+}
