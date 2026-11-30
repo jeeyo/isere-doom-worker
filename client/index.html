@@ -1,0 +1,108 @@
+<!doctype html>
+<!--
+  A launcher for Cloudflare's doom-wasm client against an isere-doom-worker router.
+  Serve client/ over plain HTTP (client/serve.sh): browsers refuse ws:// from an https:// page.
+
+  ?router=<host:port>   where the router listens (default: this page's host, port 8080)
+  ?room=<room>&role=host|join   start straight away; without, the page makes a room
+  ?nodes=N              the host starts the game once N players are in (default 2)
+  ?iwad=<file>          the IWAD in dist/ (default freedm.wad)
+  ?name=<name>          the player's name
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>isere-doom-worker</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { background: #111; color: #ddd; font: 14px/1.5 ui-monospace, Menlo, monospace; margin: 0; padding: 16px; }
+    main { max-width: 820px; margin: auto; }
+    h1 { font-size: 16px; margin: 0 0 12px; }
+    canvas { display: block; background: #000; width: 800px; height: 500px; max-width: 100%; }
+    button, input { font: inherit; }
+    button { background: #333; color: #eee; border: 1px solid #555; padding: 4px 12px; cursor: pointer; }
+    a { color: #8cf; }
+    #log { white-space: pre-wrap; color: #9a9; max-height: 12em; overflow: auto; margin-top: 8px; }
+    .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Doom over isère</h1>
+  <section id="lobby">
+    <div class="row">router <input id="router" size="24"> <button id="host">Host a new game</button></div>
+    <div class="row">players to start with <input id="nodes" type="number" min="2" max="8" value="2" style="width: 4em"></div>
+  </section>
+  <section id="game" hidden>
+    <div class="row" id="share"></div>
+    <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+  </section>
+  <div id="log"></div>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const router = params.get('router') || location.hostname + ':8080';
+  const log = (line) => {
+    const el = document.getElementById('log');
+    el.textContent += line + '\n';
+    el.scrollTop = el.scrollHeight;
+  };
+
+  document.getElementById('router').value = router;
+  document.getElementById('host').onclick = async () => {
+    const r = document.getElementById('router').value.trim();
+    try {
+      const res = await fetch(`http://${r}/api/newroom`);
+      const { room } = await res.json();
+      const q = new URLSearchParams({ router: r, room, role: 'host', nodes: document.getElementById('nodes').value });
+      location.search = q.toString();
+    } catch (e) {
+      log(`could not reach the router at ${r}: ${e.message}`);
+    }
+  };
+
+  const room = params.get('room');
+  if (room) start(room, params.get('role') === 'host' ? 'host' : 'join');
+
+  function start(room, role) {
+    document.getElementById('lobby').hidden = true;
+    document.getElementById('game').hidden = false;
+    const iwad = params.get('iwad') || 'freedm.wad';
+    const join = new URLSearchParams({ router, room, role: 'join', iwad });
+    const joinUrl = `${location.origin}${location.pathname}?${join}`;
+    document.getElementById('share').innerHTML = role === 'host'
+      ? `Hosting room <code>${room}</code>. Players join at <a href="${joinUrl}" target="_blank">this link</a>.`
+      : `Joining room <code>${room}</code>.`;
+
+    const args = ['-iwad', iwad, '-window', '-nogui', '-nomusic', '-config', 'default.cfg',
+      '-servername', 'isere', '-wss', `ws://${router}/api/ws/${room}`];
+    if (params.get('name')) args.push('-pet', params.get('name'));
+    if (role === 'host') args.push('-server', '-deathmatch', '-nodes', params.get('nodes') || '2');
+    else args.push('-connect', '1');
+    log(`doom ${args.join(' ')}`);
+
+    window.Module = {
+      noInitialRun: true,
+      onRuntimeInitialized: () => {
+        if (role === 'host') fetch(`http://${router}/api/room/${room}/started`).catch(() => {});
+        callMain(args);
+      },
+      preRun: () => {
+        Module.FS.createPreloadedFile('', iwad, 'dist/' + iwad, true, true);
+        Module.FS.createPreloadedFile('', 'default.cfg', 'dist/default.cfg', true, true);
+      },
+      // doom-wasm reports its state as "doom: <n>, <what>" lines
+      print: (text) => { console.log(text); if (/^doom: /.test(text)) log(text); },
+      printErr: (text) => { console.error(text); log(text); },
+      canvas: document.getElementById('canvas'),
+      setStatus: (text) => { if (text) log(text); },
+    };
+    const script = document.createElement('script');
+    script.src = 'dist/websockets-doom.js';
+    document.body.appendChild(script);
+  }
+</script>
+</body>
+</html>

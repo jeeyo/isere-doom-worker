@@ -29,6 +29,18 @@ Cloudflare keeps each room in a Durable Object. isère runs one warm engine inst
 
 The Doom client is not served from the board: it is several megabytes of WebAssembly plus the WAD, more than a board's flash. Serve it from another machine over **plain HTTP**, because browsers refuse `ws://` from an `https://` page and the board has no TLS yet.
 
+`client/` has what that takes, and plays a game on one machine:
+
+```sh
+client/build-wasm.sh       # Cloudflare's doom-wasm at a pinned commit, built with Emscripten 3.1.20 in Docker
+client/fetch-iwad.sh       # FreeDM, Freedoom's deathmatch IWAD (BSD), checked against its release checksums
+client/serve.sh            # the router's Linux build in Docker on :8080, the launcher on :8000
+```
+
+Open `http://localhost:8000/`, press **Host a new game**, then open the join link in another tab or browser. The host starts the game once `?nodes=` players (default 2) are in. To use a board as the router, open `http://localhost:8000/?router=<board ip>:8080`. `client/index.html` passes doom-wasm `-server -deathmatch -nodes N` for the host and `-connect 1` for players, both with `-wss ws://<router>/api/ws/<room>`.
+
+Tested on 30 November 2026 with JerryScript in Docker: two browser tabs played a FreeDM deathmatch through the router, about 70 packets a second, all relayed.
+
 ## Relay performance
 
 `node tools/bench-relay.mjs --build build`, 20 s per mode, 24-byte packets, isère's Linux build in Docker (colima, Apple-silicon Mac). **paced** is a real game's load: a host and three players at Doom's 35 tics a second, 2 × 3 packets a tic. **flood** bounces packets between one player and the host as fast as the router relays them, 8 in flight. CPU per message is the JS listener's stretch, from `/__metrics`. No packet was lost, duplicated or reordered.
