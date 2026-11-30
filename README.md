@@ -56,7 +56,7 @@ Paced CPU per message is about ten times flood's, most likely because each paced
 
 ## Build, run, test
 
-Needs isère with WebSockets (`WebSocketPair`), which isère's `main` doesn't have yet.
+Needs isère with WebSockets (`WebSocketPair`): isère's `main` since jeeyo/isere#39.
 
 ```sh
 git submodule update --init isere
