@@ -6,17 +6,39 @@
 //   GET /api/room/<room>          {"room", "gameStarted", "players"}
 //   GET /api/room/<room>/started  marks the game started
 //   GET /api/ws/<room>            the WebSocket every player opens (doom-wasm's -wss URL)
+//   GET /api/space                for the gateway: 200, or 404 when no other room has fit for 3 s
 //
 // Every binary message is [to: u32 LE][from: u32 LE][Doom packet]. The router strips `to` and
-// sends [from][packet] to the socket that first sent as `to`. The host is peer 1; its hello
+// sends [from][packet] to the socket that sends as `to`. The host is peer 1; its hello
 // (from 1 to 0) starts the game over and closes everyone else in the room.
+//
+// Several boards can sit behind one gateway (one that keeps each room on one board). A room lives on one board; if that
+// board dies, the players reconnect to the same URL, land on another, and their packets
+// rebuild the room there. Nothing is shared between boards but `doom_key`.
 //
 // Cloudflare keeps each room in a Durable Object. isère runs one warm engine instance, so a
 // module-level Map does the same job. Written for JerryScript too: no `?.` or `??`.
 
-const rooms = new Map()   // room id -> { sockets: Set, peers: Map(peer id -> socket), started }
+// room id -> { sockets: Set, peers: Map(peer id -> socket), spoken: Set of sockets that have
+// sent a packet, started }
+const rooms = new Map()
 
 const HOST = 1
+
+// This board has no space for another room, but another board may: the gateway tries the
+// next one on 429. A full room answers 503, which it must not retry: that would put the
+// player alone in a second copy of the room.
+const NO_SPACE = 429
+
+// The gateway sends no new rooms to a full board. When a board dies, its players come here a
+// little apart: were this board full as soon as the first one has made the room, the others
+// would be sent to another board. So it is only called full once they have had time to arrive.
+const ARRIVAL_MS = 3000
+let newestRoom = 0
+
+function full(env) {
+  return rooms.size >= Number(env.max_rooms || 4)
+}
 
 function json(data, status) {
   return new Response(JSON.stringify(data), {
@@ -59,15 +81,31 @@ function leave(id, ws) {
   const state = rooms.get(id)
   if (!state) return
   state.sockets.delete(ws)
+  state.spoken.delete(ws)
   state.peers.forEach((owner, peer) => {
     if (owner === ws) state.peers.delete(peer)
   })
   if (state.sockets.size === 0) rooms.delete(id)
 }
 
+// Gives the peer id `from` to a socket that doesn't own it yet. A free id goes to whoever
+// sends as it. A taken one moves only to a socket's first packet: that is the same player
+// reconnecting while the old socket still looks open (its network dropped without a close).
+function claim(id, state, ws, from) {
+  const owner = state.peers.get(from)
+  if (owner && state.spoken.has(ws)) return
+  if (owner) {
+    leave(id, owner)
+    try { owner.close(4001, 'reconnected') } catch (e) { /* already closing */ }
+  }
+  state.peers.set(from, ws)
+  state.spoken.add(ws)
+}
+
 function relay(id, ws, data) {
   const state = rooms.get(id)
-  if (!state || typeof data === 'string' || data.byteLength < 8) return
+  // a socket that was replaced may still have packets on the way
+  if (!state || !state.sockets.has(ws) || typeof data === 'string' || data.byteLength < 8) return
   const bytes = new Uint8Array(data)
   const to = u32(bytes, 0)
   const from = u32(bytes, 4)
@@ -82,8 +120,7 @@ function relay(id, ws, data) {
     })
     state.peers.clear()
   }
-  // the first socket to send as a peer owns that peer id
-  if (!state.peers.has(from)) state.peers.set(from, ws)
+  if (state.peers.get(from) !== ws) claim(id, state, ws, from)
 
   const target = state.peers.get(to)
   if (target && target !== ws && target.readyState === WebSocket.OPEN) {
@@ -94,9 +131,10 @@ function relay(id, ws, data) {
 function join(id, env) {
   let state = rooms.get(id)
   if (!state) {
-    if (rooms.size >= Number(env.max_rooms || 4)) return json({ reason: 'too many rooms' }, 503)
-    state = { sockets: new Set(), peers: new Map(), started: false }
+    if (full(env)) return json({ reason: 'too many rooms' }, NO_SPACE)
+    state = { sockets: new Set(), peers: new Map(), spoken: new Set(), started: false }
     rooms.set(id, state)
+    newestRoom = Date.now()
   }
   if (state.sockets.size >= Number(env.max_peers_per_room || 8)) {
     return json({ reason: 'room is full' }, 503)
@@ -118,9 +156,13 @@ export default {
 
     switch (parts[1]) {
       case 'newroom': {
+        if (full(env)) return json({ reason: 'too many rooms' }, NO_SPACE)
         const id = hex(crypto.getRandomValues(new Uint8Array(8)))
         return json({ room: id + '-' + await check(id, env) })
       }
+      case 'space':
+        // as HAProxy's disable-on-404 wants it: this board keeps its rooms and is sent no new ones
+        return full(env) && Date.now() - newestRoom >= ARRIVAL_MS ? json({ space: false }, 404) : json({ space: true })
       case 'room':
       case 'ws': {
         const room = parts[2]
