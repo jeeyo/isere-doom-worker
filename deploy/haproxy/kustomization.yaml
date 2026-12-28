@@ -1,0 +1,14 @@
+# Two HAProxy gateways for the doom boards, behind Traefik, and a Linux router as the fallback.
+#   kubectl kustomize deploy/haproxy
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: isere-doom-worker
+resources:
+  - haproxy.yaml
+  - ingress.yaml
+  - router.yaml
+configMapGenerator:
+  # the name carries a hash of the content, so a changed config rolls the pods
+  - name: haproxy
+    files:
+      - haproxy.cfg

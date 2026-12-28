@@ -1,0 +1,140 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: haproxy
+spec:
+  # fixed names (haproxy-0, haproxy-1): haproxy.cfg lists both as peers
+  replicas: 2
+  serviceName: haproxy
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: doom-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: doom-gateway
+    spec:
+      # hard-stop-after in haproxy.cfg, and a little more
+      terminationGracePeriodSeconds: 620
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 99
+        runAsGroup: 99
+        seccompProfile:
+          type: RuntimeDefault
+      # on different nodes, or losing one node loses both
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: doom-gateway
+      # a dead node's gateway moves after 30 s, not the default 5 min
+      tolerations:
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+      containers:
+        - name: haproxy
+          image: haproxy:3.4.10-alpine
+          env:
+            # haproxy.cfg tells the two apart by it
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: peers
+              containerPort: 10000
+            - name: metrics
+              containerPort: 8404
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /usr/local/etc/haproxy
+      volumes:
+        - name: config
+          configMap:
+            name: haproxy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: haproxy
+spec:
+  selector:
+    app.kubernetes.io/name: doom-gateway
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# One service per gateway, for the peers and for haproxy-1 to pass requests on: the name resolves even while the other pod is away,
+# which a headless service's wouldn't, and HAProxy doesn't start with a name it can't resolve.
+apiVersion: v1
+kind: Service
+metadata:
+  name: haproxy-0
+spec:
+  publishNotReadyAddresses: true
+  selector:
+    statefulset.kubernetes.io/pod-name: haproxy-0
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: peers
+      port: 10000
+      targetPort: peers
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: haproxy-1
+spec:
+  publishNotReadyAddresses: true
+  selector:
+    statefulset.kubernetes.io/pod-name: haproxy-1
+  ports:
+    - name: peers
+      port: 10000
+      targetPort: peers
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: haproxy
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: doom-gateway

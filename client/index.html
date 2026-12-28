@@ -1,9 +1,11 @@
 <!doctype html>
 <!--
   A launcher for Cloudflare's doom-wasm client against an isere-doom-worker router.
-  Serve client/ over plain HTTP (client/serve.sh): browsers refuse ws:// from an https:// page.
+  Serve client/ over plain HTTP (client/serve.sh) for a router without TLS: browsers refuse
+  ws:// from an https:// page.
 
-  ?router=<host:port>   where the router listens (default: this page's host, port 8080)
+  ?router=<host:port>   where the router listens (default: this page's host, port 8080);
+                        https://<host> for a gateway with TLS
   ?room=<room>&role=host|join   start straight away; without, the page makes a room
   ?nodes=N              the host starts the game once N players are in (default 2)
   ?iwad=<file>          the IWAD in dist/ (default freedm.wad)
@@ -44,6 +46,8 @@
 <script>
   const params = new URLSearchParams(location.search);
   const router = params.get('router') || location.hostname + ':8080';
+  // host:port, or a URL: http(s) for the API, ws(s) for the game
+  const base = (r) => (/^https?:\/\//.test(r) ? r : `http://${r}`).replace(/\/+$/, '');
   const log = (line) => {
     const el = document.getElementById('log');
     el.textContent += line + '\n';
@@ -54,7 +58,9 @@
   document.getElementById('host').onclick = async () => {
     const r = document.getElementById('router').value.trim();
     try {
-      const res = await fetch(`http://${r}/api/newroom`);
+      const res = await fetch(`${base(r)}/api/newroom`);
+      if (res.status === 429) return log('no board is free; try again when a game ends');
+      if (!res.ok) throw new Error(`it answered ${res.status}`);
       const { room } = await res.json();
       const q = new URLSearchParams({ router: r, room, role: 'host', nodes: document.getElementById('nodes').value });
       location.search = q.toString();
@@ -77,7 +83,7 @@
       : `Joining room <code>${room}</code>.`;
 
     const args = ['-iwad', iwad, '-window', '-nogui', '-nomusic', '-config', 'default.cfg',
-      '-servername', 'isere', '-wss', `ws://${router}/api/ws/${room}`];
+      '-servername', 'isere', '-wss', `${base(router).replace(/^http/, 'ws')}/api/ws/${room}`];
     if (params.get('name')) args.push('-pet', params.get('name'));
     if (role === 'host') args.push('-server', '-deathmatch', '-nodes', params.get('nodes') || '2');
     else args.push('-connect', '1');
@@ -86,7 +92,7 @@
     window.Module = {
       noInitialRun: true,
       onRuntimeInitialized: () => {
-        if (role === 'host') fetch(`http://${router}/api/room/${room}/started`).catch(() => {});
+        if (role === 'host') fetch(`${base(router)}/api/room/${room}/started`).catch(() => {});
         callMain(args);
       },
       preRun: () => {

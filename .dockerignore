@@ -1,0 +1,13 @@
+**
+!CMakeLists.txt
+!isere_import.cmake
+!isere.json
+!app
+!boards
+!cmake
+!isere
+**/.git
+**/.DS_Store
+isere/build*
+isere/.toolchain
+isere/3rdparty/pico-sdk

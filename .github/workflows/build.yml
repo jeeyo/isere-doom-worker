@@ -40,6 +40,9 @@ jobs:
           curl -s 'http://127.0.0.1:8080/__metrics?gc=1' | tee metrics.json
           kill %1
 
+      - name: Failover tests (boards and gateways killed mid-game)
+        run: ROUTER_BIN=build/isere_doom_worker node --test tests/failover.test.mjs
+
       - name: Relay benchmark
         run: node tools/bench-relay.mjs --build build --duration 5
 

@@ -121,4 +121,52 @@ describe(`doom router (${BASE})`, () => {
     assert.deepEqual((await api(`/api/room/${room}`)).body, { room, gameStarted: false, players: 0 },
       'an empty room is forgotten');
   });
+
+  it('gives a reconnecting player their peer id back while the old socket is still open', async () => {
+    const { room } = (await api('/api/newroom')).body;
+    const host = await peer(room, HOST);
+    host.ws.send(packet(0, HOST, 0));
+    const old = await peer(room, PLAYERS[0]);
+    old.ws.send(packet(HOST, PLAYERS[0], 1));
+    await sleep(100);
+
+    const again = await peer(room, PLAYERS[0]);
+    again.ws.send(packet(HOST, PLAYERS[0], 2));
+    await sleep(100);
+    host.ws.send(packet(PLAYERS[0], HOST, 3));
+    await sleep(200);
+    assert.deepEqual(again.got.get(HOST), [3], 'the new socket hears the host');
+    assert.equal(old.got.size, 0, 'the old one does not');
+    assert.equal(old.closed.code, 4001);
+    assert.deepEqual(host.got.get(PLAYERS[0]), [1, 2]);
+
+    // but a socket that has already spoken can't take over someone else's id
+    const other = await peer(room, PLAYERS[1]);
+    other.ws.send(packet(HOST, PLAYERS[1], 4));
+    other.ws.send(packet(HOST, PLAYERS[0], 5));
+    await sleep(100);
+    host.ws.send(packet(PLAYERS[0], HOST, 6));
+    await sleep(200);
+    assert.deepEqual(again.got.get(HOST), [3, 6]);
+    assert.equal(other.got.size, 0);
+    assert.equal(again.closed, null);
+    for (const p of [host, again, other]) p.ws.close();
+    await sleep(200);
+  });
+
+  it('says whether another room fits', async () => {
+    const sockets = [];
+    let r = await api('/api/space');
+    assert.deepEqual([r.status, r.body], [200, { space: true }]);
+    while (r.status === 200 && sockets.length < 12) {
+      const { room } = (await api('/api/newroom')).body;
+      sockets.push(await peer(room, HOST));
+      r = await api('/api/space');
+    }
+    assert.deepEqual([r.status, r.body], [404, { space: false }]);
+    assert.equal((await api('/api/newroom')).status, 429);
+    for (const p of sockets) p.ws.close();
+    await sleep(300);
+    assert.equal((await api('/api/space')).status, 200);
+  });
 });
