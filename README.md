@@ -12,7 +12,7 @@ It is written fresh from the protocol (no code is taken from Cloudflare's router
 | `GET /api/room/<room>` | `{"room", "gameStarted", "players"}` |
 | `GET /api/room/<room>/started` | marks the game started |
 | `GET /api/ws/<room>` | the WebSocket every player opens: doom-wasm's `-wss ws://<board>:8080/api/ws/<room>` |
-| `GET /api/space` | for a gateway's health check: 200, or 404 when no other room fits |
+| `GET /api/space` | for a gateway's health check: 200, or 404 when no other room has fit for 3 s |
 
 A board with no space for another room answers 429 to `newroom` and to a new room's first player; a full room answers 503.
 
@@ -32,7 +32,7 @@ Cloudflare keeps each room in a Durable Object. isère runs one warm engine inst
 
 ## Several boards
 
-`deploy/` puts any number of boards behind HAProxy on Kubernetes: a room stays on one board, and a game goes on when its board dies. A Linux build in the cluster takes the games the boards can't. See [`deploy/README.md`](deploy/README.md).
+`deploy/` puts any number of boards behind HAProxy on Kubernetes: a room stays on one board, and a game goes on when its board dies. See [`deploy/README.md`](deploy/README.md).
 
 ## The game client
 

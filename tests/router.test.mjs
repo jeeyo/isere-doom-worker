@@ -5,7 +5,7 @@
 // 35 tics a second, framed [to u32 LE][from u32 LE][packet]. Every packet must arrive once,
 // in order, from the right peer, with `to` stripped. GAME_SECONDS sets how long (default 10).
 // Needs Node 22 (its built-in WebSocket).
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -29,12 +29,15 @@ function packet(to, from, seq, size = 24) {
   return b;
 }
 
+const open = [];   // closed after each test, or a failed one would never end
+
 // a peer: its socket and what it has received, by sender
 function peer(room, id) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(BASE.replace(/^http/, 'ws') + '/api/ws/' + room);
     ws.binaryType = 'arraybuffer';
     const p = { id, ws, got: new Map(), errors: [], closed: null };
+    open.push(ws);
     ws.addEventListener('message', (e) => {
       if (e.data.byteLength < 8) return p.errors.push(`short frame of ${e.data.byteLength} bytes`);
       const v = new DataView(e.data);
@@ -50,6 +53,11 @@ function peer(room, id) {
 }
 
 describe(`doom router (${BASE})`, () => {
+  afterEach(async () => {
+    for (const ws of open.splice(0)) ws.close();
+    await sleep(200);
+  });
+
   it('makes rooms, and refuses forged ones and unknown paths', async () => {
     const created = await api('/api/newroom');
     assert.equal(created.status, 200);
@@ -69,6 +77,7 @@ describe(`doom router (${BASE})`, () => {
     // the host says hello, the players join and announce themselves to it
     const host = await peer(room, HOST);
     host.ws.send(packet(0, HOST, 0));
+    await sleep(100);   // a player who overtook the hello would be closed by it
     const players = [];
     for (const id of PLAYERS) {
       const p = await peer(room, id);
@@ -126,6 +135,7 @@ describe(`doom router (${BASE})`, () => {
     const { room } = (await api('/api/newroom')).body;
     const host = await peer(room, HOST);
     host.ws.send(packet(0, HOST, 0));
+    await sleep(100);
     const old = await peer(room, PLAYERS[0]);
     old.ws.send(packet(HOST, PLAYERS[0], 1));
     await sleep(100);
@@ -158,13 +168,16 @@ describe(`doom router (${BASE})`, () => {
     const sockets = [];
     let r = await api('/api/space');
     assert.deepEqual([r.status, r.body], [200, { space: true }]);
-    while (r.status === 200 && sockets.length < 12) {
-      const { room } = (await api('/api/newroom')).body;
-      sockets.push(await peer(room, HOST));
-      r = await api('/api/space');
+    for (;;) {
+      const made = await api('/api/newroom');
+      if (made.status === 429) break;
+      sockets.push(await peer(made.body.room, HOST));
     }
+    // not full to the gateway until the newest room's other players have had time to arrive
+    assert.equal((await api('/api/space')).status, 200);
+    await sleep(3100);
+    r = await api('/api/space');
     assert.deepEqual([r.status, r.body], [404, { space: false }]);
-    assert.equal((await api('/api/newroom')).status, 429);
     for (const p of sockets) p.ws.close();
     await sleep(300);
     assert.equal((await api('/api/space')).status, 200);

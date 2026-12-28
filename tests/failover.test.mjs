@@ -1,5 +1,5 @@
 // The boards behind their gateways: Traefik, two HAProxys with deploy/haproxy/haproxy.cfg, and
-// four routers of mixed size, one of them the Linux fallback, killed and cut off in the middle of games. Needs Docker and a Linux build of the router:
+// three routers of mixed size, killed and cut off in the middle of games. Needs Docker and a Linux build of the router:
 //   ROUTER_BIN=build/isere_doom_worker node --test tests/failover.test.mjs
 //
 // Players behave as doom-wasm does: 35 packets a second, about 2 s to reconnect after a close
@@ -24,13 +24,13 @@ const KEY = 'failover-test';
 const TIC_MS = 1000 / 35;
 const DOOM_TIMEOUT_MS = 4000;
 const CHECKED_MS = 600;   // the gateways have checked every board again by then
+const FULL_MS = 3000 + CHECKED_MS;   // and know that a board is full (ARRIVAL_MS in app/index.js)
 
 // k64f-*: an FRDM-K64F's connections. big-1: a board with more memory
 const BOARDS = {
   'k64f-1': { ip: `${SUBNET}.11`, rooms: 1, connections: 4 },
   'k64f-2': { ip: `${SUBNET}.12`, rooms: 1, connections: 4 },
   'big-1': { ip: `${SUBNET}.13`, rooms: 3, connections: 12 },
-  'linux-1': { ip: `${SUBNET}.14`, rooms: 1, connections: 12, backup: true },
 };
 const GATEWAYS = { 'haproxy-0': { ip: `${SUBNET}.20` }, 'haproxy-1': { ip: `${SUBNET}.21` } };
 
@@ -67,7 +67,7 @@ function config() {
     n++;
     const track = lines.includes(' track ');
     return Object.entries(BOARDS).map(([name, b]) =>
-      `    server ${name} ${b.ip}:8080 weight ${b.rooms}${track ? ` track rooms/${name}` : ''}${b.backup ? ' backup' : ''}\n`).join('');
+      `    server ${name} ${b.ip}:8080 weight ${b.rooms}${track ? ` track rooms/${name}` : ''}\n`).join('');
   }).replace(/$/, () => { assert.equal(n, 2, 'server lines in both backends'); return ''; });
 }
 
@@ -339,12 +339,7 @@ describe('boards behind the gateways', () => {
       assert.deepEqual(w.map(([, n]) => n), [3], 'one board has the whole room');
       at[w[0][0]] = (at[w[0][0]] || 0) + 1;
     }
-    assert.deepEqual(at, { 'k64f-1': 1, 'k64f-2': 1, 'big-1': 3 }, 'the boards come first');
-    await sleep(CHECKED_MS);
-    const overflow = await newGame();
-    assert.deepEqual(await whereIs(overflow.room), [['linux-1', 3]], 'then the Linux fallback');
-    games.push(overflow);
-    await sleep(CHECKED_MS);
+    assert.deepEqual(at, { 'k64f-1': 1, 'k64f-2': 1, 'big-1': 3 });
     for (const g of Object.values(GATEWAYS)) {
       assert.equal((await api(g.url, '/api/newroom')).status, 429);
       assert.equal((await api(g.url, '/__metrics')).status, 404, 'only the API is exposed');
@@ -365,7 +360,7 @@ describe('boards behind the gateways', () => {
       ((await whereIs(g.room))[0][0].startsWith('k64f') ? busy : extra).push(g);
     }
     await Promise.all(extra.map((g) => g.stop()));
-    await sleep(CHECKED_MS);
+    await sleep(FULL_MS);
     const [a, b] = Object.values(GATEWAYS).map((g) => g.url);
     for (let i = 0; i < 40; i++) {
       const room = mint();
@@ -378,8 +373,14 @@ describe('boards behind the gateways', () => {
     await Promise.all(busy.map((g) => g.stop()));
   });
 
-  it('a game goes on when its board crashes, and stays put when the board returns', async (t) => {
-    const g = await newGame();
+  // The timing is random, so these repeat (REPEAT), on both kinds of board: a full one is in a
+  // different state at the gateway.
+  const repeats = Array.from({ length: Number(process.env.REPEAT || 2) }, (_, i) => i + 1);
+  const kind = (i) => (i % 2 ? 'k64f' : 'big');
+
+  // everyone comes back at once, before the gateway knows that the board is gone
+  for (const i of repeats) it(`a game goes on when its board crashes, and stays put when the board returns (${i})`, async (t) => {
+    const g = await newGame(kind(i));
     const dead = await survives(t, g, crash);
     const [[now]] = await whereIs(g.room);
     await restore(dead);
@@ -389,28 +390,10 @@ describe('boards behind the gateways', () => {
     await g.stop();
   });
 
-  it('a game goes on in the Linux fallback when no other board is free', async (t) => {
-    const games = [];
-    for (let i = 0; i < 5; i++) games.push(await newGame());
-    await sleep(CHECKED_MS);
-    let g;
-    for (const one of games) if ((await whereIs(one.room))[0][0] === 'k64f-1') g = one;
-    await survives(t, g, cutOff);
-    assert.deepEqual(await whereIs(g.room), [['linux-1', 3]]);
-    // back again, the board gets new rooms, and the game stays where it is
-    await restore('k64f-1');
-    await sleep(CHECKED_MS);
-    const next = await newGame();
-    assert.deepEqual(await whereIs(next.room), [['k64f-1', 3]]);
-    assert.deepEqual(await whereIs(g.room), [['linux-1', 3]]);
-    for (const one of games) if (one !== g) assert.ok(one.worst() < 1000, 'the other games never noticed');
-  });
-
-  // the tightest one: only the checks can tell. On every kind of board, as a full one is in a
-  // different state at the gateway. POWER_CUTS repeats it, as the timing is random
-  for (let i = 1; i <= Number(process.env.POWER_CUTS || 2); i++) {
+  // the tightest one: only the checks can tell
+  for (const i of repeats) {
     it(`a game goes on when its board loses power (${i})`, async (t) => {
-      const g = await newGame(i % 2 ? 'k64f' : 'big');
+      const g = await newGame(kind(i));
       await sleep(Math.random() * 300);
       await survives(t, g, cutOff);
       await g.stop();

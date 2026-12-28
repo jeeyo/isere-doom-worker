@@ -6,7 +6,7 @@
 //   GET /api/room/<room>          {"room", "gameStarted", "players"}
 //   GET /api/room/<room>/started  marks the game started
 //   GET /api/ws/<room>            the WebSocket every player opens (doom-wasm's -wss URL)
-//   GET /api/space                for the gateway: 200, or 404 when no other room fits
+//   GET /api/space                for the gateway: 200, or 404 when no other room has fit for 3 s
 //
 // Every binary message is [to: u32 LE][from: u32 LE][Doom packet]. The router strips `to` and
 // sends [from][packet] to the socket that sends as `to`. The host is peer 1; its hello
@@ -29,6 +29,12 @@ const HOST = 1
 // next one on 429. A full room answers 503, which it must not retry: that would put the
 // player alone in a second copy of the room.
 const NO_SPACE = 429
+
+// The gateway sends no new rooms to a full board. When a board dies, its players come here a
+// little apart: were this board full as soon as the first one has made the room, the others
+// would be sent to another board. So it is only called full once they have had time to arrive.
+const ARRIVAL_MS = 3000
+let newestRoom = 0
 
 function full(env) {
   return rooms.size >= Number(env.max_rooms || 4)
@@ -128,6 +134,7 @@ function join(id, env) {
     if (full(env)) return json({ reason: 'too many rooms' }, NO_SPACE)
     state = { sockets: new Set(), peers: new Map(), spoken: new Set(), started: false }
     rooms.set(id, state)
+    newestRoom = Date.now()
   }
   if (state.sockets.size >= Number(env.max_peers_per_room || 8)) {
     return json({ reason: 'room is full' }, 503)
@@ -155,7 +162,7 @@ export default {
       }
       case 'space':
         // HAProxy's disable-on-404: this board keeps its rooms and is sent no new ones
-        return full(env) ? json({ space: false }, 404) : json({ space: true })
+        return full(env) && Date.now() - newestRoom >= ARRIVAL_MS ? json({ space: false }, 404) : json({ space: true })
       case 'room':
       case 'ws': {
         const room = parts[2]
