@@ -25,10 +25,7 @@ app/index.js           the whole router: rooms in a module-level Map (one warm e
 isere.json             env: doom_key (empty: random at boot), max_rooms (4), max_peers_per_room (8)
 tests/router.test.mjs  against ISERE_URL: the API, then a host and three players at 35 tics/s, every packet
                        once, in order, from the right peer; a host restart; an empty room forgotten
-tests/failover.test.mjs  boards killed and cut off mid-game, behind Traefik and the real haproxy.cfg (Docker)
 boards/<board>.json    env per kind of board, over isere.json (cmake/manifest.cmake, which also adds DOOM_KEY)
-deploy/                several boards behind HAProxy on the home cluster; read deploy/README.md first. Boards
-                       only: no Linux fallback, as this shows what isère does on microcontrollers
 tools/bench-relay.mjs  latency at Doom's pace, the flood ceiling, CPU per message (figures in README.md)
 client/                the game, to play locally: build-wasm.sh (doom-wasm in Emscripten 3.1.20, Docker),
                        fetch-iwad.sh (FreeDM), index.html (launcher), serve.sh (router on :8080, launcher on :8000)
@@ -40,7 +37,8 @@ client/                the game, to play locally: build-wasm.sh (doom-wasm in Em
 - **Sockets are the scarce resource.** isère keeps one connection for plain HTTP, so the FRDM-K64F (4 connections) holds 3 players. `max_peers_per_room` and `max_rooms` are caps on top of that.
 - **A socket that leaves must leave its room.** `leave()` runs on every close, including an upgrade that failed; a room with no sockets is deleted. Cloudflare's original kept closed sockets around; don't bring that back.
 - **429 and 503 mean different things to the gateway.** 429 (no space for another room) sends the request on to another board; 503 (this room is full) must not, or the player gets an empty copy of the room.
-- **Failover has 4 s**: Doom's timeout, of which doom-wasm's reconnect takes 2. Don't loosen a timing in `haproxy.cfg` without running `REPEAT=6 node --test tests/failover.test.mjs`.
+- **Several boards can share the load behind a gateway** that keeps each room on one board. The gateway is cluster-specific and lives with the cluster, with a failover test that runs this router: run it after changing join, leave, claim or `/api/space`. Doom gives a peer up after 4 s, of which doom-wasm's reconnect takes 2.
+- **Boards only.** Don't add a Linux deployment or fallback: this shows what isère does on microcontrollers.
 - Room state is lost when the engine instance is replaced (JerryScript out of heap) or the board restarts; players then reconnect to a new room.
 
 ## Checking a change
@@ -50,7 +48,6 @@ cmake -B build -DJS_RUNTIME=jerryscript && cmake --build build -j     # Linux (i
 ./build/isere_doom_worker &
 ISERE_URL=http://127.0.0.1:8080 node --test tests/router.test.mjs     # GAME_SECONDS=… for a longer game
 node tools/bench-relay.mjs --url http://127.0.0.1:8080
-ROUTER_BIN=build/isere_doom_worker node --test tests/failover.test.mjs  # after changing join, leave, claim or deploy/
 ```
 
 Run both engines, then the board. A real game: `client/build-wasm.sh`, `client/fetch-iwad.sh`, then `client/serve.sh` (set `ISERE_PATH` to an isère checkout whose `3rdparty/` submodules are in place), open `http://localhost:8000/`, host, and open the join link in a second tab.

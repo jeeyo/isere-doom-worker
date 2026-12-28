@@ -32,7 +32,11 @@ Cloudflare keeps each room in a Durable Object. isère runs one warm engine inst
 
 ## Several boards
 
-`deploy/` puts any number of boards behind HAProxy on Kubernetes: a room stays on one board, and a game goes on when its board dies. See [`deploy/README.md`](deploy/README.md).
+Boards share nothing but `doom_key`, so any number of them can sit behind a gateway, if it:
+
+- sends every request for a room to the same board, and `newroom` to any board with space;
+- tries another board on 429, never on 503;
+- closes a dead board's connections within about a second. The players then reconnect by themselves, and their packets rebuild the room on the board they land on, as long as that is the same one for all of them. Doom gives up after 4 s.
 
 ## The game client
 
@@ -75,7 +79,6 @@ cmake -B build -DJS_RUNTIME=jerryscript && cmake --build build -j    # Linux (in
 ./build/isere_doom_worker &
 ISERE_URL=http://127.0.0.1:8080 node --test tests/router.test.mjs   # a host and three players at 35 tics/s
 node tools/bench-relay.mjs --url http://127.0.0.1:8080               # latency, ceiling, CPU per message
-ROUTER_BIN=build/isere_doom_worker node --test tests/failover.test.mjs    # boards dying behind the gateways (needs Docker)
 
 cmake -B build-k64f -DISERE_BOARD=frdm-k64f -DJS_RUNTIME=jerryscript && cmake --build build-k64f -j
 ```

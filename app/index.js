@@ -12,7 +12,7 @@
 // sends [from][packet] to the socket that sends as `to`. The host is peer 1; its hello
 // (from 1 to 0) starts the game over and closes everyone else in the room.
 //
-// Several boards can sit behind one gateway (deploy/). A room lives on one board; if that
+// Several boards can sit behind one gateway (one that keeps each room on one board). A room lives on one board; if that
 // board dies, the players reconnect to the same URL, land on another, and their packets
 // rebuild the room there. Nothing is shared between boards but `doom_key`.
 //
@@ -161,7 +161,7 @@ export default {
         return json({ room: id + '-' + await check(id, env) })
       }
       case 'space':
-        // HAProxy's disable-on-404: this board keeps its rooms and is sent no new ones
+        // as HAProxy's disable-on-404 wants it: this board keeps its rooms and is sent no new ones
         return full(env) && Date.now() - newestRoom >= ARRIVAL_MS ? json({ space: false }, 404) : json({ space: true })
       case 'room':
       case 'ws': {
