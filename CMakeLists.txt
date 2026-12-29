@@ -10,8 +10,8 @@
 # the same one. boards/<board>.json sets what else differs per board, over isere.json.
 cmake_minimum_required(VERSION 3.19)
 
-# finds isère (ISERE_PATH, ./isere, or GitHub) and sets up the board's toolchain
-include(isere_import.cmake)
+# isère, from the isere/ submodule (or ISERE_PATH), and the board's toolchain
+include(isere/cmake/isere_import.cmake)
 
 project(isere_doom_worker C CXX ASM)
 

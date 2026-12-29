@@ -79,11 +79,9 @@ cmake -B build -DJS_RUNTIME=jerryscript && cmake --build build -j    # Linux (in
 ./build/isere_doom_worker &
 ISERE_URL=http://127.0.0.1:8080 node --test tests/router.test.mjs   # a host and three players at 35 tics/s
 node tools/bench-relay.mjs --url http://127.0.0.1:8080               # latency, ceiling, CPU per message
-
-cmake -B build-k64f -DISERE_BOARD=frdm-k64f -DJS_RUNTIME=jerryscript && cmake --build build-k64f -j
 ```
 
-To build against another isère checkout, add `-DISERE_PATH=<path>`. `AGENTS.md` has the rest of what developing an isère app takes.
+To build against another isère checkout, add `-DISERE_PATH=<path>`. Building for the board, flashing it and reading its log are in isère's [FRDM-K64F guide](https://github.com/jeeyo/isere/blob/main/portable/frdm-k64f/AGENTS.md); set `DOOM_KEY` when you build. The rest of developing an isère app is in its [`AGENTS.md`](https://github.com/jeeyo/isere/blob/main/AGENTS.md). Both are also in `isere/`, at the version this app is pinned to.
 
 ## Licence
 
