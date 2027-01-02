@@ -2,7 +2,8 @@
 #
 # Plays Doom through the router on this machine: starts isere-doom-worker's Linux build
 # (in Docker, as isère's Linux target needs) on port 8080 and serves this launcher on
-# port 8000 over plain HTTP. Open http://localhost:8000/ in two windows.
+# port 8000 over plain HTTP. Open http://localhost:8000/, host a game, open the join link
+# in another tab or browser.
 #
 #   client/serve.sh [quickjs|jerryscript]      (default jerryscript, the board's engine)
 #

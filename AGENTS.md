@@ -4,11 +4,10 @@ This repository is an [isère](https://github.com/jeeyo/isere) app. **Read `iser
 
 ## What it is
 
-The WebSocket message router behind Cloudflare's multiplayer [WebAssembly Doom](https://blog.cloudflare.com/doom-multiplayer-workers), running on a microcontroller. Doom runs in each player's browser (`client/`); the board only relays their packets. It is written fresh from the protocol, not from Cloudflare's code, and doom-wasm must keep talking to it unchanged: don't change the framing or what `/api/ws` does.
+The WebSocket message router behind Cloudflare's multiplayer [WebAssembly Doom](https://blog.cloudflare.com/doom-multiplayer-workers), running on a microcontroller. Doom runs in each player's browser (`client/`); the board only relays their packets. It is written fresh from the protocol, not from Cloudflare's code, and doom-wasm must keep talking to it unchanged: don't change the API or the framing.
 
 | | |
 |---|---|
-| `GET /api/play` | a seat in the one shared room (`client/` uses only this and the WebSocket): `seat` `host` or `join` with its `room`, `wait` or `full`; `?look=1` only looks |
 | `GET /api/newroom` | `{"room": "<16 hex>-<8 hex>"}`: the check is the first 4 bytes of SHA-256(id + `doom_key`) |
 | `GET /api/room/<room>` | `{"room", "gameStarted", "players"}` |
 | `GET /api/room/<room>/started` | marks the game started |
@@ -26,7 +25,7 @@ app/index.js           the whole router: rooms in a module-level Map (one warm e
                        Cloudflare needs a Durable Object for), join, relay, leave
 isere.json             env: doom_key (empty: random at boot), max_rooms (4), max_peers_per_room (8)
 tests/router.test.mjs  against ISERE_URL: the API, then a host and three players at 35 tics/s, every packet
-                       once, in order, from the right peer; a host restart; an empty room forgotten; the shared room's seats
+                       once, in order, from the right peer; a host restart; an empty room forgotten
 boards/<board>.json    env per kind of board, over isere.json (cmake/manifest.cmake, which also adds DOOM_KEY)
 tools/bench-relay.mjs  latency at Doom's pace, the flood ceiling, CPU per message (figures in README.md)
 client/                the game, to play locally: build-wasm.sh (doom-wasm in Emscripten 3.1.20, Docker),
@@ -52,4 +51,4 @@ ISERE_URL=http://127.0.0.1:8080 node --test tests/router.test.mjs     # GAME_SEC
 node tools/bench-relay.mjs --url http://127.0.0.1:8080
 ```
 
-Run both engines, then the board. A real game: `client/build-wasm.sh`, `client/fetch-iwad.sh`, then `client/serve.sh` (set `ISERE_PATH` to an isère checkout whose `3rdparty/` submodules are in place), open `http://localhost:8000/` in two windows.
+Run both engines, then the board. A real game: `client/build-wasm.sh`, `client/fetch-iwad.sh`, then `client/serve.sh` (set `ISERE_PATH` to an isère checkout whose `3rdparty/` submodules are in place), open `http://localhost:8000/`, host, and open the join link in a second tab.
