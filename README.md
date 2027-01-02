@@ -52,7 +52,7 @@ client/fetch-iwad.sh       # FreeDM, Freedoom's deathmatch IWAD (BSD), checked a
 client/serve.sh            # the router's Linux build in Docker on :8080, the launcher on :8000
 ```
 
-Open `http://localhost:8000/`, press **Host a new game**, then open the join link in another tab or browser. The host starts the game once `?nodes=` players (default 2) are in. To use a board as the router, open `http://localhost:8000/?router=<board ip>:8080`. `client/index.html` passes doom-wasm `-server -deathmatch -nodes N` for the host and `-connect 1` for players, both with `-wss ws://<router>/api/ws/<room>`.
+Open `http://localhost:8000/`, choose two or three players, press **Host a game**, then open the link in another window. The game starts when everyone is in. Keep the windows visible: a hidden tab stops running the game. To use a board as the router, open `http://localhost:8000/?router=<board ip>:8080`. `client/index.html` passes doom-wasm `-server -deathmatch -nodes N` for the host and `-connect 1` for players, both with `-wss ws://<router>/api/ws/<room>`.
 
 Tested on 30 November 2026 with JerryScript in Docker: two browser tabs played a FreeDM deathmatch through the router, about 70 packets a second, all relayed.
 

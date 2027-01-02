@@ -1,119 +1,312 @@
 <!doctype html>
 <!--
-  A launcher for Cloudflare's doom-wasm client against an isere-doom-worker router.
-  Serve client/ over plain HTTP (client/serve.sh) for a router without TLS: browsers refuse
-  ws:// from an https:// page.
+  The lobby and launcher for multiplayer Doom over an isere-doom-worker router: host a game for
+  two or three, send the link, and it starts when everyone is in. The game is Cloudflare's
+  doom-wasm. Serve client/ over plain HTTP (client/serve.sh) for a router without TLS: browsers
+  refuse ws:// from an https:// page.
 
-  ?router=<host:port>   where the router listens (default: this page's host, port 8080, or over
-                        https this page's own directory); https://<host> for a gateway with TLS
-  ?room=<room>&role=host|join   start straight away; without, the page makes a room
-  ?nodes=N              the host starts the game once N players are in (default 2)
-  ?iwad=<file>          the IWAD in dist/ (default freedm.wad)
-  ?name=<name>          the player's name
+  ?room=<room>&players=N   an invitation (without, the page is the lobby)
+  ?router=<host:port>      where the router listens (default: this page's host, port 8080, or over
+                           https this page's own directory); https://<host> for a gateway with TLS
+  ?iwad=<file>             the IWAD in dist/ (default freedm.wad)
+  ?over=<why>              what the lobby says after a game
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title>isere-doom-worker</title>
   <style>
-    :root { color-scheme: dark; }
-    body { background: #111; color: #ddd; font: 14px/1.5 ui-monospace, Menlo, monospace; margin: 0; padding: 16px; }
-    main { max-width: 820px; margin: auto; }
-    h1 { font-size: 16px; margin: 0 0 12px; }
-    canvas { display: block; background: #000; width: 800px; height: 500px; max-width: 100%; }
-    button, input { font: inherit; }
-    button { background: #333; color: #eee; border: 1px solid #555; padding: 4px 12px; cursor: pointer; }
-    a { color: #8cf; }
-    #log { white-space: pre-wrap; color: #9a9; max-height: 12em; overflow: auto; margin-top: 8px; }
-    .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+    :root {
+      --bg: #f6f4ef; --fg: #1d1b18; --muted: #6b665d; --line: #d9d4c8;
+      --accent: #c2410c; --on-accent: #fff; --card: #fffdf8;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #151412; --fg: #ece8df; --muted: #9b958a; --line: #34312b; --accent: #f97316; --on-accent: #151412; --card: #1c1a17; }
+    }
+    * { box-sizing: border-box; }
     [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 640px; margin: 0 auto; padding: 56px 16px 48px; }
+    main.playing { max-width: 832px; padding-top: 24px; }
+    h1 { font: 600 2.2rem/1.1 var(--mono); letter-spacing: -0.02em; margin: 0 0 8px; }
+    h2 { font: 600 1.15rem/1.3 var(--mono); margin: 0 0 4px; }
+    p { margin: 0 0 12px; }
+    a { color: inherit; }
+    .lede, .small { color: var(--muted); }
+    .lede { margin-bottom: 28px; }
+    .small { font-size: 0.9rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+    .card > :last-child { margin-bottom: 0; }
+    .notice { border-left: 3px solid var(--accent); }
+    fieldset { border: 0; margin: 16px 0; padding: 0; }
+    legend { padding: 0; margin-bottom: 8px; }
+    .choice { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .choice label { cursor: pointer; }
+    .choice input { position: absolute; opacity: 0; }
+    .choice span { display: block; padding: 10px 24px; font: 600 1rem/1.25 var(--mono); }
+    .choice label + label span { border-left: 1px solid var(--line); }
+    .choice input:checked + span { background: var(--accent); color: var(--on-accent); }
+    .choice input:focus-visible + span { outline: 2px solid var(--fg); outline-offset: -4px; }
+    button, .button {
+      display: inline-block; font: 600 1rem/1.25 var(--mono); padding: 12px 20px; border-radius: 8px; cursor: pointer;
+      border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); text-decoration: none;
+    }
+    button:focus-visible, .button:focus-visible, input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .invite { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+    .invite input {
+      flex: 1 1 220px; min-width: 0; font: 0.9rem/1.25 var(--mono); padding: 12px; border: 1px solid var(--line);
+      border-radius: 8px; background: var(--bg); color: var(--fg);
+    }
+    .seats { display: flex; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+    .seats li { flex: 1; padding: 8px; text-align: center; font: 0.85rem/1.3 var(--mono); color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; }
+    .seats li.in { color: var(--accent); border: 1px solid var(--accent); }
+    canvas { display: block; width: 100%; aspect-ratio: 8 / 5; background: #000; border-radius: 8px; margin-bottom: 12px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 8px 0 0; }
+    dt { font-family: var(--mono); font-weight: 600; }
+    dd { margin: 0; color: var(--muted); }
+    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); }
   </style>
 </head>
 <body>
 <main>
-  <h1>Doom over isère</h1>
-  <section id="lobby">
-    <div class="row">router <input id="router" size="24"> <button id="host">Host a new game</button></div>
-    <div class="row">players to start with <input id="nodes" type="number" min="2" max="8" value="2" style="width: 4em"></div>
+  <h1>Doom</h1>
+  <p class="lede">Multiplayer Doom in your browser. A microcontroller the size of a credit card passes every move between the players.</p>
+
+  <p id="notice" class="card notice" role="status" hidden></p>
+  <p id="keyboard" class="card notice" hidden>This game needs a keyboard, and there are no touch controls. Open this page on a computer to play.</p>
+
+  <section id="lobby" class="card" hidden>
+    <h2>Host a game</h2>
+    <p>Send the link to your friends. The game starts by itself when everyone is in.</p>
+    <fieldset>
+      <legend>Players, including you</legend>
+      <div class="choice">
+        <label><input type="radio" name="players" value="2" checked><span>2</span></label>
+        <label><input type="radio" name="players" value="3"><span>3</span></label>
+      </div>
+    </fieldset>
+    <p><button id="host">Host a game</button></p>
+    <p class="small">There is room for one game at a time.</p>
   </section>
-  <section id="game" hidden>
-    <div class="row" id="share"></div>
-    <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+
+  <section id="room" class="card" hidden>
+    <h2 id="title"></h2>
+    <p id="status" role="status"></p>
+    <ul class="seats" id="seats"></ul>
+    <div id="share" hidden>
+      <div class="invite"><input id="link" readonly aria-label="Link for your friends"><button id="copy">Copy link</button></div>
+      <p class="small">Come back to this tab once you've sent it: the game runs only while you can see it.</p>
+    </div>
   </section>
-  <div id="log"></div>
-  <p>The game is <a href="https://github.com/cloudflare/doom-wasm/tree/65e0d3a">cloudflare/doom-wasm</a> (GPL-2.0), built by
+
+  <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1" hidden></canvas>
+
+  <section class="card">
+    <h2>Controls</h2>
+    <dl>
+      <dt>W S</dt><dd>walk</dd>
+      <dt>A D</dt><dd>sidestep</dd>
+      <dt>O P</dt><dd>turn, or use the mouse</dd>
+      <dt>Space</dt><dd>fire</dd>
+      <dt>E</dt><dd>open doors, and come back after you die</dd>
+      <dt>Shift</dt><dd>run</dd>
+      <dt>1–7</dt><dd>choose a weapon</dd>
+      <dt>F</dt><dd>full screen</dd>
+    </dl>
+  </section>
+
+  <footer class="small">
+    The game is <a href="https://github.com/cloudflare/doom-wasm/tree/65e0d3a">cloudflare/doom-wasm</a> (GPL-2.0), built by
     <a href="https://github.com/jeeyo/isere-doom-worker/blob/main/client/build-wasm.sh">this script</a>, with
-    <a href="https://freedoom.github.io/">FreeDM</a> (BSD). A microcontroller relays the players' packets:
-    <a href="https://github.com/jeeyo/isere-doom-worker">isere-doom-worker</a>.</p>
+    <a href="https://freedoom.github.io/">FreeDM</a> (BSD). The microcontroller runs
+    <a href="https://github.com/jeeyo/isere-doom-worker">isere-doom-worker</a>.
+  </footer>
 </main>
 <script>
+  const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
-  const hosted = location.protocol === 'https:';
-  const router = params.get('router') || (hosted ? new URL('.', location.href).href.replace(/\/$/, '') : location.hostname + ':8080');
+  const own = location.protocol === 'https:' ? new URL('.', location.href).href : location.hostname + ':8080';
+  const router = params.get('router') || own;
   // host:port, or a URL: http(s) for the API, ws(s) for the game
-  const base = (r) => (/^https?:\/\//.test(r) ? r : `http://${r}`).replace(/\/+$/, '');
-  const log = (line) => {
-    const el = document.getElementById('log');
-    el.textContent += line + '\n';
-    el.scrollTop = el.scrollHeight;
+  const base = () => (/^https?:\/\//.test(router) ? router : `http://${router}`).replace(/\/+$/, '');
+  const api = (path) => fetch(base() + path, { cache: 'no-store' });
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const pageUrl = (more) => {
+    const q = new URLSearchParams(more);
+    if (router !== own) q.set('router', router);
+    if (params.get('iwad')) q.set('iwad', params.get('iwad'));
+    return location.origin + location.pathname + (q.size ? '?' + q : '');
   };
 
-  document.getElementById('router').value = router;
-  if (hosted) document.getElementById('nodes').max = 3;   // what one FRDM-K64F holds
-  document.getElementById('host').onclick = async () => {
-    const r = document.getElementById('router').value.trim();
-    try {
-      const res = await fetch(`${base(r)}/api/newroom`);
-      if (res.status === 429) return log('no board is free; try again when a game ends');
-      if (!res.ok) throw new Error(`it answered ${res.status}`);
-      const { room } = await res.json();
-      const q = new URLSearchParams({ router: r, room, role: 'host', nodes: document.getElementById('nodes').value });
-      location.search = q.toString();
-    } catch (e) {
-      log(`could not reach the router at ${r}: ${e.message}`);
-    }
+  const iwad = params.get('iwad') || 'freedm.wad';
+
+  const WHY = {
+    left: 'The game is over: the other players left.',
+    away: 'You left the game, because this tab was out of sight for a while.',
+    lost: 'The connection to the game was lost.',
+    full: 'Someone else is playing right now. Try again in a few minutes.',
+    expired: 'That link doesn\'t work any more. Host a new game, or ask for a new link.',
+    started: 'That game has already started, and Doom lets nobody in after that.',
+    nohost: 'The host isn\'t there any more. Host a new game, or ask for a new link.',
+    down: 'The game server can\'t be reached right now. Try again in a minute.',
   };
+  const notice = (why) => { $('notice').textContent = WHY[why] || WHY.lost; $('notice').hidden = false; };
+  // back to the lobby on a fresh page, the only way to close the game and run it again
+  const lobby = (why) => location.replace(pageUrl({ over: why }));
 
-  const room = params.get('room');
-  if (room) start(room, params.get('role') === 'host' ? 'host' : 'join');
+  // phones and tablets; a laptop with a touch screen has a fine pointer too
+  $('keyboard').hidden = !matchMedia('(pointer: coarse)').matches || matchMedia('(any-pointer: fine)').matches;
 
-  function start(room, role) {
-    document.getElementById('lobby').hidden = true;
-    document.getElementById('game').hidden = false;
-    const iwad = params.get('iwad') || 'freedm.wad';
-    const join = new URLSearchParams({ router, room, role: 'join', iwad });
-    const joinUrl = `${location.origin}${location.pathname}?${join}`;
-    document.getElementById('share').innerHTML = role === 'host'
-      ? `Hosting room <code>${room}</code>. Players join at <a href="${joinUrl}" target="_blank">this link</a>.`
-      : `Joining room <code>${room}</code>.`;
-
-    const args = ['-iwad', iwad, '-window', '-nogui', '-nomusic', '-config', 'default.cfg',
-      '-servername', 'isere', '-wss', `${base(router).replace(/^http/, 'ws')}/api/ws/${room}`];
-    if (params.get('name')) args.push('-pet', params.get('name'));
-    if (role === 'host') args.push('-server', '-deathmatch', '-nodes', params.get('nodes') || '2');
-    else args.push('-connect', '1');
-    log(`doom ${args.join(' ')}`);
-
-    window.Module = {
-      noInitialRun: true,
-      onRuntimeInitialized: () => {
-        if (role === 'host') fetch(`${base(router)}/api/room/${room}/started`).catch(() => {});
-        callMain(args);
-      },
-      preRun: () => {
-        Module.FS.createPreloadedFile('', iwad, 'dist/' + iwad, true, true);
-        Module.FS.createPreloadedFile('', 'default.cfg', 'dist/default.cfg', true, true);
-      },
-      // doom-wasm reports its state as "doom: <n>, <what>" lines
-      print: (text) => { console.log(text); if (/^doom: /.test(text)) log(text); },
-      printErr: (text) => { console.error(text); log(text); },
-      canvas: document.getElementById('canvas'),
-      setStatus: (text) => { if (text) log(text); },
+  if (params.get('room')) {
+    enter(params.get('room'), params.get('players') === '3' ? 3 : 2, false);
+  } else {
+    if (params.get('over')) notice(params.get('over'));
+    $('lobby').hidden = false;
+    $('host').onclick = async () => {
+      $('host').disabled = true;
+      try {
+        const res = await api('/api/newroom');
+        if (res.status === 429) return notice('full');
+        if (!res.ok) throw new Error(`the router answered ${res.status}`);
+        const { room } = await res.json();
+        $('notice').hidden = true;
+        enter(room, Number(document.querySelector('[name=players]:checked').value), true);
+      } catch (e) {
+        console.error(e);
+        notice('down');
+      } finally {
+        $('host').disabled = false;
+      }
     };
-    const script = document.createElement('script');
-    script.src = 'dist/websockets-doom.js';
-    document.body.appendChild(script);
+  }
+
+  function enter(room, players, host) {
+    let ready = false;      // the game has loaded
+    let launched = false;   // Doom is running
+    let started = false;    // everyone is in
+    $('lobby').hidden = true;
+    $('room').hidden = false;
+    $('title').textContent = host ? 'Your game' : 'You\'re invited';
+    $('share').hidden = !host;
+    $('link').value = pageUrl({ room, players });
+    $('link').onfocus = () => $('link').select();
+    $('copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($('link').value);
+        $('copy').textContent = 'Copied';
+      } catch (e) {
+        $('link').select();   // no clipboard over plain http
+        $('copy').textContent = 'Press Ctrl or Cmd + C';
+      }
+      setTimeout(() => { $('copy').textContent = 'Copy link'; }, 2500);
+    };
+    seats(0);
+    say('Loading the game (29 MB)…');
+    load();
+    watch();
+
+    function say(text) { $('status').textContent = text; }
+
+    function seats(n) {
+      $('seats').replaceChildren(...Array.from({ length: players }, (_, i) => {
+        const li = document.createElement('li');
+        li.textContent = i < n ? 'in' : 'free';
+        li.className = i < n ? 'in' : '';
+        return li;
+      }));
+    }
+
+    // follows the room: who is in, when to launch, and whether anyone is left to play with
+    async function watch() {
+      let errors = 0;
+      let alone = 0;
+      let noHost = 0;
+      for (;; await sleep(started ? 5000 : 2000)) {
+        let state;
+        try {
+          const res = await api(`/api/room/${room}`);
+          if (res.status === 404) return lobby('expired');
+          if (!res.ok) throw new Error(`the router answered ${res.status}`);
+          state = await res.json();
+          errors = 0;
+        } catch (e) {
+          if (++errors > 5 && !started) return lobby('down');
+          continue;
+        }
+        if (started) {
+          alone = state.players < 2 ? alone + 1 : 0;
+          if (alone > 1) return lobby('left');
+          continue;
+        }
+        if (!launched) {
+          if (!host && state.gameStarted) return lobby('started');
+          if (!host && state.players >= players) return lobby('full');
+          if (ready && (host || state.players > 0)) {
+            launch();
+          } else if (ready) {
+            say('Waiting for the host…');
+            if (++noHost > 45) return lobby('nohost');
+          }
+        }
+        seats(Math.min(state.players, players));
+        if (launched && state.players > 0) {
+          const missing = players - state.players;
+          say(missing > 0 ? `You're in. Waiting for ${missing} more ${missing === 1 ? 'player' : 'players'}…` : 'Everyone is in. Starting…');
+        }
+      }
+    }
+
+    function launch() {
+      launched = true;
+      say('Joining…');
+      // a hidden tab stops running the game, which leaves the others stuck; a host who is
+      // still waiting gets longer, to go and send the link
+      let away;
+      document.addEventListener('visibilitychange', () => {
+        clearTimeout(away);
+        if (document.hidden) away = setTimeout(() => lobby('away'), started ? 30000 : 300000);
+      });
+      callMain(['-iwad', iwad, '-window', '-nogui', '-nomusic', '-config', 'default.cfg',
+        '-servername', 'isere', '-wss', `${base().replace(/^http/, 'ws')}/api/ws/${room}`,
+        ...(host ? ['-server', '-deathmatch', '-nodes', String(players)] : ['-connect', '1'])]);
+    }
+
+    // doom-wasm reports its state as "doom: <n>, <what>" lines
+    function report(text) {
+      const n = Number((/^doom: (\d+),/.exec(text) || [])[1]);
+      if (n === 10 && !started) {
+        started = true;
+        $('room').hidden = true;
+        $('canvas').hidden = false;
+        document.querySelector('main').classList.add('playing');
+        $('canvas').scrollIntoView({ block: 'start' });
+        if (host) api(`/api/room/${room}/started`).catch(() => {});
+      } else if (n === 9) lobby('left');
+      else if (n === 1) lobby(host && !started ? 'full' : 'lost');   // no seat for this socket
+      else if (n === 7) lobby('lost');
+    }
+
+    function load() {
+      window.Module = {
+        noInitialRun: true,
+        onRuntimeInitialized: () => { ready = true; },
+        preRun: () => {
+          Module.FS.createPreloadedFile('', iwad, 'dist/' + iwad, true, true);
+          Module.FS.createPreloadedFile('', 'default.cfg', 'dist/default.cfg', true, true);
+        },
+        print: (text) => { console.log(text); report(text); },
+        printErr: (text) => { console.error(text); report(text); },
+        canvas: $('canvas'),
+      };
+      const script = document.createElement('script');
+      script.src = 'dist/websockets-doom.js';
+      script.onerror = () => lobby('down');
+      document.body.appendChild(script);
+    }
   }
 </script>
 </body>
