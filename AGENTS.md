@@ -13,6 +13,7 @@ The WebSocket message router behind Cloudflare's multiplayer [WebAssembly Doom](
 | `GET /api/room/<room>/started` | marks the game started |
 | `GET /api/ws/<room>` | the WebSocket each player opens (doom-wasm's `-wss`) |
 | `GET /api/space` | for the gateway's check: 200, or 404 when no other room has fit for 3 s |
+| `/doom/api/...` | the same, for a site that has other things too |
 | anything else | 404, JSON |
 
 Every binary message is `[to u32 LE][from u32 LE][Doom packet]`. The router strips `to` and sends `[from][packet]` to the socket that sends as `to`; a socket's first packet may take a peer id over from an older socket (a player reconnecting). The host is peer 1; its hello (from 1, to 0) restarts the room and closes the other sockets with 4000. Text messages and frames under 8 bytes are dropped. JSON answers carry `Access-Control-Allow-Origin: *`.
