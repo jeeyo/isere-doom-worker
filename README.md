@@ -14,6 +14,8 @@ It is written fresh from the protocol (no code is taken from Cloudflare's router
 | `GET /api/ws/<room>` | the WebSocket every player opens: doom-wasm's `-wss ws://<board>:8080/api/ws/<room>` |
 | `GET /api/space` | for a gateway's health check: 200, or 404 when no other room has fit for 3 s |
 
+The same endpoints are also under `/doom` (`/doom/api/newroom`), for a site that has other things too.
+
 A board with no space for another room answers 429 to `newroom` and to a new room's first player; a full room answers 503.
 
 Every message is `[to u32 LE][from u32 LE][Doom packet]`. The router strips `to` and sends `[from][packet]` to the socket that sends as `to`. A player who reconnects gets their peer id back with their first packet, even if their old socket still looks open. The host is peer 1: its hello (from 1 to 0) restarts the game and closes everyone else in the room with code 4000. JSON answers carry `Access-Control-Allow-Origin: *`.
@@ -40,7 +42,7 @@ Boards share nothing but `doom_key`, so any number of them can sit behind a gate
 
 ## The game client
 
-The Doom client is not served from the board: it is several megabytes of WebAssembly plus the WAD, more than a board's flash. Serve it from another machine over **plain HTTP**, because browsers refuse `ws://` from an `https://` page and the board has no TLS yet.
+The Doom client is not served from the board: it is several megabytes of WebAssembly plus the WAD, more than a board's flash. Serve it from another machine. For a board reached directly that has to be over **plain HTTP**, because browsers refuse `ws://` from an `https://` page and the board has no TLS yet. Behind a proxy with TLS, as at [jeee.you/doom](https://jeee.you/doom/), serve `client/index.html` and `client/dist/` at `/doom/` and send `/doom/api/` to the board: the launcher then looks for its router there.
 
 `client/` has what that takes, and plays a game on one machine:
 

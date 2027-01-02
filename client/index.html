@@ -4,8 +4,8 @@
   Serve client/ over plain HTTP (client/serve.sh) for a router without TLS: browsers refuse
   ws:// from an https:// page.
 
-  ?router=<host:port>   where the router listens (default: this page's host, port 8080);
-                        https://<host> for a gateway with TLS
+  ?router=<host:port>   where the router listens (default: this page's host, port 8080, or over
+                        https this page's own directory); https://<host> for a gateway with TLS
   ?room=<room>&role=host|join   start straight away; without, the page makes a room
   ?nodes=N              the host starts the game once N players are in (default 2)
   ?iwad=<file>          the IWAD in dist/ (default freedm.wad)
@@ -42,10 +42,15 @@
     <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
   </section>
   <div id="log"></div>
+  <p>The game is <a href="https://github.com/cloudflare/doom-wasm/tree/65e0d3a">cloudflare/doom-wasm</a> (GPL-2.0), built by
+    <a href="https://github.com/jeeyo/isere-doom-worker/blob/main/client/build-wasm.sh">this script</a>, with
+    <a href="https://freedoom.github.io/">FreeDM</a> (BSD). A microcontroller relays the players' packets:
+    <a href="https://github.com/jeeyo/isere-doom-worker">isere-doom-worker</a>.</p>
 </main>
 <script>
   const params = new URLSearchParams(location.search);
-  const router = params.get('router') || location.hostname + ':8080';
+  const hosted = location.protocol === 'https:';
+  const router = params.get('router') || (hosted ? new URL('.', location.href).href.replace(/\/$/, '') : location.hostname + ':8080');
   // host:port, or a URL: http(s) for the API, ws(s) for the game
   const base = (r) => (/^https?:\/\//.test(r) ? r : `http://${r}`).replace(/\/+$/, '');
   const log = (line) => {
@@ -55,6 +60,7 @@
   };
 
   document.getElementById('router').value = router;
+  if (hosted) document.getElementById('nodes').max = 3;   // what one FRDM-K64F holds
   document.getElementById('host').onclick = async () => {
     const r = document.getElementById('router').value.trim();
     try {

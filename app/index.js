@@ -8,6 +8,8 @@
 //   GET /api/ws/<room>            the WebSocket every player opens (doom-wasm's -wss URL)
 //   GET /api/space                for the gateway: 200, or 404 when no other room has fit for 3 s
 //
+// The same under /doom, for a site that has other things too (https://jeee.you/doom/api/...).
+//
 // Every binary message is [to: u32 LE][from: u32 LE][Doom packet]. The router strips `to` and
 // sends [from][packet] to the socket that sends as `to`. The host is peer 1; its hello
 // (from 1 to 0) starts the game over and closes everyone else in the room.
@@ -152,6 +154,7 @@ function join(id, env) {
 export default {
   async fetch(request, env) {
     const parts = new URL(request.url).pathname.split('/').filter((p) => p !== '')
+    if (parts[0] === 'doom') parts.shift()
     if (parts[0] !== 'api') return json({ reason: 'not found' }, 404)
 
     switch (parts[1]) {

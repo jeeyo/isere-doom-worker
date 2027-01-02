@@ -3,7 +3,8 @@
 //
 // It plays doom-wasm's part: a host (peer 1) and three players exchange packets at Doom's
 // 35 tics a second, framed [to u32 LE][from u32 LE][packet]. Every packet must arrive once,
-// in order, from the right peer, with `to` stripped. GAME_SECONDS sets how long (default 10).
+// in order, from the right peer, with `to` stripped. GAME_SECONDS sets how long (default 10), PLAYERS
+// how many besides the host (default 3; an FRDM-K64F has room for 2).
 // Needs Node 22 (its built-in WebSocket).
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ const BASE = (process.env.ISERE_URL || 'http://127.0.0.1:8080').replace(/\/$/, '
 const SECONDS = Number(process.env.GAME_SECONDS || 10);
 const TIC_MS = 1000 / 35;
 const HOST = 1;
-const PLAYERS = [100, 101, 102];
+const PLAYERS = [100, 101, 102].slice(0, Number(process.env.PLAYERS || 3));
 
 async function api(path) {
   const res = await fetch(BASE + path);
