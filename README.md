@@ -8,6 +8,7 @@ It is written fresh from the protocol (no code is taken from Cloudflare's router
 
 | | |
 |---|---|
+| `GET /api/play` | a seat in the one shared room: `{"seat": "host", "room"}` for the first player, `{"seat": "join", "room"}` for the second, `{"full": true}` for everyone else. `{"wait": true}`: the host is still connecting, ask again. `?look=1` takes no seat and answers `{"full"}`. |
 | `GET /api/newroom` | `{"room": "<id>-<check>"}`: a new room. The check is the first 4 bytes of SHA-256(id + `doom_key`), so rooms can't be guessed. |
 | `GET /api/room/<room>` | `{"room", "gameStarted", "players"}` |
 | `GET /api/room/<room>/started` | marks the game started |
@@ -52,7 +53,7 @@ client/fetch-iwad.sh       # FreeDM, Freedoom's deathmatch IWAD (BSD), checked a
 client/serve.sh            # the router's Linux build in Docker on :8080, the launcher on :8000
 ```
 
-Open `http://localhost:8000/`, press **Host a new game**, then open the join link in another tab or browser. The host starts the game once `?nodes=` players (default 2) are in. To use a board as the router, open `http://localhost:8000/?router=<board ip>:8080`. `client/index.html` passes doom-wasm `-server -deathmatch -nodes N` for the host and `-connect 1` for players, both with `-wss ws://<router>/api/ws/<room>`.
+Open `http://localhost:8000/` in two windows. The first waits, the second starts the game, and a third sees that the room is full: Doom takes no players into a running game. When a player leaves, or is gone for 5 s, the game ends and the room is free again. Keep both windows visible, as a hidden tab stops running the game and gives up its seat after a while. To use a board as the router, open `http://localhost:8000/?router=<board ip>:8080`. `client/index.html` passes doom-wasm `-server -deathmatch -nodes 2` for the host and `-connect 1` for players, both with `-wss ws://<router>/api/ws/<room>`.
 
 Tested on 30 November 2026 with JerryScript in Docker: two browser tabs played a FreeDM deathmatch through the router, about 70 packets a second, all relayed.
 

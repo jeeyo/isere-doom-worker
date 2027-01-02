@@ -165,6 +165,51 @@ describe(`doom router (${BASE})`, () => {
     await sleep(200);
   });
 
+  it('seats two players in the shared room, and frees it when one leaves', async () => {
+    const look = async () => (await api('/api/play?look=1')).body;
+    assert.deepEqual(await look(), { full: false });
+    const [a, b] = await Promise.all([api('/api/play'), api('/api/play')]);
+    const first = a.body.seat ? a.body : b.body;
+    assert.equal(first.seat, 'host');
+    assert.deepEqual(a.body.seat ? b.body : a.body, { wait: true }, 'two at once: one host');
+
+    const host = await peer(first.room, HOST);
+    host.ws.send(packet(0, HOST, 0));
+    await sleep(200);
+    assert.deepEqual(await look(), { full: false });
+    assert.deepEqual((await api('/api/play')).body, { seat: 'join', room: first.room });
+    assert.deepEqual((await api('/api/play')).body, { full: true }, 'the seat is kept');
+    let guest = await peer(first.room, PLAYERS[0]);
+    guest.ws.send(packet(HOST, PLAYERS[0], 1));
+    await sleep(200);
+    assert.deepEqual((await api('/api/play')).body, { full: true });
+
+    // a player who reconnects in time keeps the game
+    guest.ws.close();
+    await sleep(1500);
+    guest = await peer(first.room, PLAYERS[0]);
+    guest.ws.send(packet(HOST, PLAYERS[0], 2));
+    await sleep(4500);
+    host.ws.send(packet(PLAYERS[0], HOST, 3));
+    await sleep(200);
+    assert.deepEqual(guest.got.get(HOST), [3]);
+
+    // one who doesn't ends it, for the other too
+    guest.ws.close();
+    await sleep(5400);
+    host.ws.send(packet(PLAYERS[0], HOST, 4));
+    await sleep(300);
+    assert.equal(host.closed.code, 4002);
+    assert.deepEqual(await look(), { full: false });
+    const next = (await api('/api/play')).body;
+    assert.equal(next.seat, 'host');
+    assert.notEqual(next.room, first.room);
+
+    // leave nothing behind for the next test: the host's seat is empty until someone connects
+    const last = await peer(next.room, HOST);
+    last.ws.close();
+  });
+
   it('says whether another room fits', async () => {
     const sockets = [];
     let r = await api('/api/space');

@@ -2,6 +2,7 @@
 // (https://blog.cloudflare.com/doom-multiplayer-workers), written for isère. The game runs
 // in each player's browser; this relays its network packets between them.
 //
+//   GET /api/play                 a seat in the one shared room, see play()
 //   GET /api/newroom              {"room": "<id>-<check>"}
 //   GET /api/room/<room>          {"room", "gameStarted", "players"}
 //   GET /api/room/<room>/started  marks the game started
@@ -75,6 +76,53 @@ async function validRoom(room, env) {
   return parts[1] === await check(parts[0], env)
 }
 
+// The shared room: whoever comes first hosts it, the second player starts the game, and everyone
+// else is told it is full, because Doom takes no players into a running game. When a player has
+// been gone for AWAY_MS (longer than doom-wasm takes to reconnect), the room closes and the next
+// visitor gets a new one. `away` is since when a game has been short of a player, or 0.
+const SEAT_MS = 10000    // how long a seat is kept for a player who hasn't connected yet
+const AWAY_MS = 5000
+const ENDED = 4002
+let shared = null        // { room, hostUntil, guestUntil, playing, away }
+
+function endIfAbandoned(now) {
+  if (!shared || !shared.away || now - shared.away < AWAY_MS) return false
+  const id = shared.room
+  const state = rooms.get(id)
+  shared = null
+  if (state) {
+    Array.from(state.sockets).forEach((ws) => {
+      leave(id, ws)
+      try { ws.close(ENDED, 'the other player left') } catch (e) { /* already closing */ }
+    })
+  }
+  return true
+}
+
+// {"seat": "host"|"join", "room"}, {"wait": true} while the host is still connecting (ask again),
+// or {"full": true}. With ?look=1 it takes no seat and answers {"full"}.
+async function play(env, look) {
+  const now = Date.now()
+  endIfAbandoned(now)
+  const state = shared && rooms.get(shared.room)
+  if (!shared || (!state && now >= shared.hostUntil)) {
+    if (look) return json({ full: full(env) })
+    if (full(env)) return json({ full: true })
+    // set before the await, so that someone arriving meanwhile waits for this host
+    const mine = { room: null, hostUntil: now + SEAT_MS, guestUntil: 0, playing: false, away: 0 }
+    shared = mine
+    const id = hex(crypto.getRandomValues(new Uint8Array(8)))
+    mine.room = id + '-' + await check(id, env)
+    return json({ seat: 'host', room: mine.room })
+  }
+  const taken = shared.playing || now < shared.guestUntil
+  if (look) return json({ full: taken })
+  if (taken) return json({ full: true })
+  if (!state || !state.peers.has(HOST)) return json({ wait: true })
+  shared.guestUntil = now + SEAT_MS
+  return json({ seat: 'join', room: shared.room })
+}
+
 function u32(bytes, at) {
   return (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0
 }
@@ -87,7 +135,11 @@ function leave(id, ws) {
   state.peers.forEach((owner, peer) => {
     if (owner === ws) state.peers.delete(peer)
   })
-  if (state.sockets.size === 0) rooms.delete(id)
+  if (shared && shared.room === id && shared.playing && !shared.away && state.peers.size < 2) shared.away = Date.now()
+  if (state.sockets.size === 0) {
+    rooms.delete(id)
+    if (shared && shared.room === id && !shared.playing) shared = null   // the host gave up waiting
+  }
 }
 
 // Gives the peer id `from` to a socket that doesn't own it yet. A free id goes to whoever
@@ -102,6 +154,10 @@ function claim(id, state, ws, from) {
   }
   state.peers.set(from, ws)
   state.spoken.add(ws)
+  if (shared && shared.room === id && state.peers.size >= 2) {
+    shared.playing = true
+    shared.away = 0
+  }
 }
 
 function relay(id, ws, data) {
@@ -123,6 +179,7 @@ function relay(id, ws, data) {
     state.peers.clear()
   }
   if (state.peers.get(from) !== ws) claim(id, state, ws, from)
+  if (shared && shared.away && shared.room === id && endIfAbandoned(Date.now())) return
 
   const target = state.peers.get(to)
   if (target && target !== ws && target.readyState === WebSocket.OPEN) {
@@ -153,11 +210,14 @@ function join(id, env) {
 
 export default {
   async fetch(request, env) {
-    const parts = new URL(request.url).pathname.split('/').filter((p) => p !== '')
+    const url = new URL(request.url)
+    const parts = url.pathname.split('/').filter((p) => p !== '')
     if (parts[0] === 'doom') parts.shift()
     if (parts[0] !== 'api') return json({ reason: 'not found' }, 404)
 
     switch (parts[1]) {
+      case 'play':
+        return play(env, url.searchParams.has('look'))
       case 'newroom': {
         if (full(env)) return json({ reason: 'too many rooms' }, NO_SPACE)
         const id = hex(crypto.getRandomValues(new Uint8Array(8)))
