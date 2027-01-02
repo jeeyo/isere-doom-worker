@@ -75,7 +75,7 @@ Needs isère with WebSockets (`WebSocketPair`): isère's `main` since jeeyo/iser
 git submodule update --init isere
 git -C isere submodule update --init 3rdparty/FreeRTOS 3rdparty/quickjs 3rdparty/jerryscript 3rdparty/mbedtls 3rdparty/lwip
 
-cmake -B build -DJS_RUNTIME=jerryscript && cmake --build build -j    # Linux (in Docker on a Mac)
+cmake -B build -DISERE_JS_ENGINE=jerryscript && cmake --build build -j    # Linux (in Docker on a Mac)
 ./build/isere_doom_worker &
 ISERE_URL=http://127.0.0.1:8080 node --test tests/router.test.mjs   # a host and three players at 35 tics/s
 node tools/bench-relay.mjs --url http://127.0.0.1:8080               # latency, ceiling, CPU per message

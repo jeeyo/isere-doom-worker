@@ -23,7 +23,7 @@ done
 
 docker rm -f isere-doom-worker >/dev/null 2>&1 || true
 docker run -d --name isere-doom-worker -p 8080:8080 -v "$APP":/app -v "$ISERE":/isere -w /app isere-linux bash -c "
-  cmake -S /app -B /app/build-docker-$RUNTIME -DISERE_PATH=/isere -DJS_RUNTIME=$RUNTIME > /dev/null &&
+  cmake -S /app -B /app/build-docker-$RUNTIME -DISERE_PATH=/isere -DISERE_JS_ENGINE=$RUNTIME > /dev/null &&
   cmake --build /app/build-docker-$RUNTIME -j > /dev/null &&
   exec /app/build-docker-$RUNTIME/isere_doom_worker
 " > /dev/null
