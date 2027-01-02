@@ -2,7 +2,7 @@
 # it, and doom_key from DOOM_KEY. The key ends up in the firmware and the build directory only.
 function(doom_manifest out)
   set(base "${CMAKE_CURRENT_SOURCE_DIR}/isere.json")
-  set(board "${CMAKE_CURRENT_SOURCE_DIR}/boards/${TARGET_PLATFORM}.json")
+  set(board "${CMAKE_CURRENT_SOURCE_DIR}/boards/${ISERE_BOARD}.json")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${base}")
   file(READ "${base}" manifest)
 
@@ -16,8 +16,8 @@ function(doom_manifest out)
       string(JSON value GET "${env}" "${key}")
       string(JSON manifest SET "${manifest}" env "${key}" "${value}")
     endforeach()
-  elseif(NOT TARGET_PLATFORM STREQUAL "linux")
-    message(WARNING "no boards/${TARGET_PLATFORM}.json: using isere.json's limits, which may be more than this board holds")
+  elseif(NOT ISERE_BOARD STREQUAL "linux")
+    message(WARNING "no boards/${ISERE_BOARD}.json: using isere.json's limits, which may be more than this board holds")
   endif()
 
   set(key "${DOOM_KEY}")
@@ -29,7 +29,7 @@ function(doom_manifest out)
       message(FATAL_ERROR "DOOM_KEY may only use letters, digits and . _ - (openssl rand -hex 16 makes one)")
     endif()
     string(JSON manifest SET "${manifest}" env doom_key "\"${key}\"")
-  elseif(NOT TARGET_PLATFORM STREQUAL "linux")
+  elseif(NOT ISERE_BOARD STREQUAL "linux")
     message(WARNING "DOOM_KEY is not set: this board makes up its own key at boot, so it can't share rooms with other boards")
   endif()
 

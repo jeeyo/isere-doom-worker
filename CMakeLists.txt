@@ -3,7 +3,7 @@
 # browser; this relays their packets over WebSockets.
 #
 #   cmake -B build                                   # Linux, QuickJS
-#   cmake -B build-k64f -DISERE_BOARD=frdm-k64f -DJS_RUNTIME=jerryscript
+#   cmake -B build-k64f -DISERE_BOARD=frdm-k64f -DISERE_JS_ENGINE=jerryscript
 #   cmake --build build-k64f
 #
 # DOOM_KEY (the environment, or -DDOOM_KEY=...) sets doom_key. Boards behind one gateway need

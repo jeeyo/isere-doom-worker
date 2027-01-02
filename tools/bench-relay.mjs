@@ -118,7 +118,7 @@ function tracker() {
 
 async function serverFigures(url) {
   const m = await getJson(url, '/__metrics').catch(() => null);
-  return m && { ws: m.websockets, heapMinFree: m.device.heap_min_free, runtime: m.runtime };
+  return m && { ws: m.websockets, heapMinFree: m.device.heap_min_free, engine: m.engine };
 }
 
 function serverDelta(before, after) {
@@ -213,13 +213,13 @@ async function flood(url) {
 }
 
 const server = await start();
-let runtime = 'unknown';
+let engine = 'unknown';
 const rows = [];
 let failed = false;
 try {
-  runtime = (await getJson(server.url, '/__version')).runtime;
+  engine = (await getJson(server.url, '/__version')).engine;
   for (const mode of [paced, flood]) {
-    process.stderr.write(`[bench-relay] ${runtime} ${mode.name} ... `);
+    process.stderr.write(`[bench-relay] ${engine} ${mode.name} ... `);
     const r = await mode(server.url);
     rows.push(r);
     const lost = r.sent !== null && r.received !== r.sent;
@@ -232,7 +232,7 @@ try {
 }
 
 const md = [
-  `### relay, ${runtime}`, '',
+  `### relay, ${engine}`, '',
   `${opts.duration} s per mode, ${opts.size}-byte packets, ${process.platform}/${process.arch} client.`, '',
   '| mode | messages/s relayed | p50 | p99 | CPU per message | min free heap | lost or reordered |',
   '|---|---:|---:|---:|---:|---:|---:|',

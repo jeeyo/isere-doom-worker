@@ -44,7 +44,7 @@ client/                the game, to play locally: build-wasm.sh (doom-wasm in Em
 ## Checking a change
 
 ```sh
-cmake -B build -DJS_RUNTIME=jerryscript && cmake --build build -j     # Linux (in Docker on a Mac)
+cmake -B build -DISERE_JS_ENGINE=jerryscript && cmake --build build -j     # Linux (in Docker on a Mac)
 ./build/isere_doom_worker &
 ISERE_URL=http://127.0.0.1:8080 node --test tests/router.test.mjs     # GAME_SECONDS=… for a longer game
 node tools/bench-relay.mjs --url http://127.0.0.1:8080
